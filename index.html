@@ -10,9 +10,11 @@ main{max-width:860px;margin:0 auto;padding:16px}
 .card{background:#fff;border:1px solid #dfe4ea;border-radius:8px;padding:18px;margin-bottom:16px}
 h2{font-size:15px;color:var(--navy);border-left:4px solid var(--navy);padding-left:10px;margin:0 0 14px}
 label{display:block;font-weight:bold;font-size:12.5px;color:var(--navy);margin:10px 0 4px}
-input,select{width:100%;padding:9px 10px;border:1px solid #c5cdd6;border-radius:6px;font-size:14px;background:#fff}
-input:focus,select:focus{outline:2px solid var(--bd)}
-input:disabled,select:disabled{background:#eee}
+input,select,textarea{width:100%;padding:9px 10px;border:1px solid #c5cdd6;border-radius:6px;font-size:14px;background:#fff;font-family:inherit}
+input:focus,select:focus,textarea:focus{outline:2px solid var(--bd)}
+input:disabled,select:disabled,textarea:disabled{background:#eee}
+textarea{resize:vertical;min-height:80px}
+input[type=file]{padding:7px 10px;background:#fafbfc}
 button{background:var(--navy);color:#fff;border:none;border-radius:6px;padding:10px 22px;font-size:14px;font-weight:bold;cursor:pointer;margin-top:14px}
 button:hover{opacity:.9}button.ghost{background:#fff;color:var(--navy);border:1px solid var(--navy)}
 button.mini{padding:4px 10px;font-size:12px;margin:0 2px}
@@ -54,6 +56,7 @@ td{padding:6px 9px;border:1px solid #dfe4ea;background:#fff}
     <button id="tabV" class="on" onclick="tab('V')">① バリエーション</button>
     <button id="tabP" onclick="tab('P')">② 商品</button>
     <button id="tabO" onclick="tab('O')">③ 仕入価格</button>
+    <button id="tabF" onclick="tab('F')">④ FAX送信</button>
   </div>
   <div class="card" id="paneV">
     <h2>バリエーション（部品 × 純正品番 → 仕入価格）</h2>
@@ -101,16 +104,36 @@ td{padding:6px 9px;border:1px solid #dfe4ea;background:#fff}
     <div class="listhead"><b>オファー一覧（<span style="background:#faeeda;padding:1px 6px">90日超</span>／<span style="background:#fcebeb;padding:1px 6px">180日超</span>）</b><input id="oFilter" placeholder="純正品番・各社品番で検索"></div>
     <table id="oList"></table>
   </div>
+  <div class="card" id="paneF" style="display:none">
+    <h2>FAX送信（eFax経由）</h2>
+    <label>宛先（仕入先マスタから選択／直接入力も可）</label>
+    <select id="fSup" onchange="pickFaxSup()"></select>
+    <div class="grid">
+      <div><label>FAX番号</label><input id="fNum" placeholder="例）03-1234-5678" oninput="previewFax()"></div>
+      <div><label>宛先名（任意・履歴用）</label><input id="fName" placeholder="例）〇〇商会 御中"></div>
+    </div>
+    <div class="pv" id="fPv"></div>
+    <label>件名</label><input id="fSubject" placeholder="例）見積依頼書の送付">
+    <label>本文（任意｜eFaxの送付状に印字されます）</label>
+    <textarea id="fBody" placeholder="いつもお世話になっております。&#10;下記の件、見積をお願いいたします。"></textarea>
+    <label>添付ファイル（PDF推奨｜10MBまで・この内容がFAXとして送信されます）</label>
+    <input id="fFile" type="file" accept=".pdf,.jpg,.jpeg,.png,.tif,.tiff,.doc,.docx,.xls,.xlsx">
+    <button id="fSendBtn" onclick="sendFax()">FAXを送信する</button>
+    <div class="msg" id="fMsg"></div>
+    <div class="listhead"><b>送信履歴</b><input id="fFilter" placeholder="FAX番号・宛先・件名で検索"></div>
+    <table id="fList"></table>
+  </div>
 </div>
 </main>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
 <script>
 const sb = supabase.createClient('https://mmdindajwedeaseadrnq.supabase.co','eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im1tZGluZGFqd2VkZWFzZWFkcm5xIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODQ2NjI2MjQsImV4cCI6MjEwMDIzODYyNH0.dFUKT7_THvQsdSSTROQQ9R8HBP_HLusME262X3YD3-g');
 let pickedV=null, pickedCar=null, editV=null, editP=null, editO=null;
-const vRows={}, pRows={}, oRows={};
+const vRows={}, pRows={}, oRows={}, supRows={};
 function show(id,cls,text){const e=document.getElementById(id);e.className='msg '+cls;e.style.display='block';e.textContent=text}
-function tab(t){paneV.style.display=t==='V'?'':'none';paneP.style.display=t==='P'?'':'none';paneO.style.display=t==='O'?'':'none';
-tabV.className=t==='V'?'on':'';tabP.className=t==='P'?'on':'';tabO.className=t==='O'?'on':''}
+function tab(t){paneV.style.display=t==='V'?'':'none';paneP.style.display=t==='P'?'':'none';paneO.style.display=t==='O'?'':'none';paneF.style.display=t==='F'?'':'none';
+tabV.className=t==='V'?'on':'';tabP.className=t==='P'?'on':'';tabO.className=t==='O'?'on':'';tabF.className=t==='F'?'on':'';
+if(t==='F') refreshF()}
 async function login(){
   const {data,error}=await sb.auth.signInWithPassword({email:email.value.trim(),password:pass.value});
   if(error){show('loginMsg','ng','ログイン失敗：'+error.message);return}
@@ -120,8 +143,11 @@ async function init(user){
   loginCard.style.display='none';app.style.display='';uinfo.textContent=user.email;
   const {data:parts}=await sb.from('parts_master').select('部品コード,部品名,種別').order('部品コード');
   partSel.innerHTML=parts.map(p=>`<option value="${p.部品コード}">${p.部品コード}｜${p.部品名}（${p.種別}）</option>`).join('');
-  const {data:sups}=await sb.from('suppliers').select('supplier_code').order('supplier_code');
+  const {data:sups}=await sb.from('suppliers').select('supplier_code,supplier_name,fax_number').order('supplier_code');
   supSel.innerHTML=(sups||[]).map(s=>`<option value="${s.supplier_code}">${s.supplier_code}</option>`).join('');
+  (sups||[]).forEach(s=>{supRows[s.supplier_code]=s});
+  fSup.innerHTML='<option value="">（直接入力）</option>'+(sups||[]).map(s=>
+    `<option value="${s.supplier_code}"${s.fax_number?'':' disabled'}>${s.supplier_code}${s.fax_number?'｜'+s.fax_number:'｜FAX番号未登録'}</option>`).join('');
   refreshV(); refreshP(); refreshO();
 }
 async function refreshO(){
@@ -288,6 +314,80 @@ async function refreshP(){
   pList.innerHTML='<tr><th>商品コード</th><th>車名</th><th>型式</th><th>操作</th></tr>'+
    (data||[]).map(p=>{pRows[p.商品コード]=p;return `<tr><td>${p.商品コード}</td><td>${p.car_models?p.car_models.maker+' '+p.car_models.model_name:''}</td><td>${p.参考型式||''}</td><td><button class="mini ghost" onclick="startEditP('${p.商品コード}')">編集</button><button class="mini danger" onclick="delP('${p.商品コード}')">削除</button></td></tr>`}).join('');
 }
+/* ===== FAX送信 ===== */
+/* eFax変換：数字以外を除去 → 先頭0を落として81を付与（kintone側の既存ロジックと同一） */
+function toEfax(raw){
+  const s=String(raw||'').trim().replace(/[０-９＋]/g,c=>String.fromCharCode(c.charCodeAt(0)-0xFEE0));
+  let d=s.replace(/\D/g,'');
+  if(s.startsWith('+81')) d=d.replace(/^81/,'');
+  else if(d.startsWith('0')) d=d.slice(1);
+  if(d.length<9||d.length>10) return null;
+  return '81'+d+'@efaxsend.com';
+}
+function previewFax(){
+  const addr=toEfax(fNum.value);
+  if(!fNum.value.trim()){fPv.style.display='none';return}
+  fPv.innerHTML=addr?`<div><b>送信先：</b>${addr}</div>`:'<div style="color:#791f1f">FAX番号の桁数が正しくありません</div>';
+  fPv.style.display='block';
+}
+function pickFaxSup(){
+  const s=supRows[fSup.value];
+  if(!s){fName.value='';return}
+  fNum.value=s.fax_number||''; fName.value=s.supplier_name||s.supplier_code;
+  previewFax();
+}
+async function sendFax(){
+  const file=fFile.files[0];
+  if(!fNum.value.trim()){show('fMsg','ng','FAX番号を入力してください');return}
+  if(!toEfax(fNum.value)){show('fMsg','ng','FAX番号の桁数が正しくありません');return}
+  if(!file){show('fMsg','ng','添付ファイルを選択してください');return}
+  if(file.size>10*1024*1024){show('fMsg','ng','添付ファイルが大きすぎます（上限10MB）');return}
+  if(!confirm(toEfax(fNum.value)+'\n宛にFAXを送信します。よろしいですか？')) return;
+
+  fSendBtn.disabled=true; show('fMsg','ok','送信中です…');
+  try{
+    const stamp=new Date().toISOString().replace(/[:.]/g,'-');
+    const safe=file.name.replace(/[^\w.\-]/g,'_');
+    const path=`${stamp}_${safe}`;
+    const {error:upErr}=await sb.storage.from('order-fax').upload(path,file,{upsert:false});
+    if(upErr){show('fMsg','ng','ファイルのアップロードに失敗しました：'+upErr.message);return}
+
+    const {data,error}=await sb.functions.invoke('send-fax',{body:{
+      supplier_code:fSup.value||null, to_name:fName.value.trim()||null,
+      fax_number:fNum.value.trim(), subject:fSubject.value.trim(),
+      message:fBody.value.trim(), attachment_path:path, attachment_name:file.name
+    }});
+    if(error){
+      let detail='';
+      try{ detail=(await error.context.json()).error }catch(_){}
+      show('fMsg','ng','送信に失敗しました：'+(detail||error.message));
+      refreshF(); return;
+    }
+    if(data&&data.error){show('fMsg','ng','送信に失敗しました：'+data.error);refreshF();return}
+    show('fMsg','ok','送信しました → '+data.to);
+    fFile.value=''; fSubject.value=''; fBody.value='';
+    refreshF();
+  } finally { fSendBtn.disabled=false }
+}
+async function refreshF(){
+  const q=fFilter.value.trim();
+  let query=sb.from('fax送信履歴').select('id,送信日時,宛先名,宛先FAX番号,efaxアドレス,件名,添付ファイル名,添付パス,ステータス,エラー内容,送信者');
+  if(q) query=query.or(`宛先FAX番号.ilike.%${q}%,宛先名.ilike.%${q}%,件名.ilike.%${q}%`);
+  const {data}=await query.order('送信日時',{ascending:false}).limit(20);
+  fList.innerHTML='<tr><th>送信日時</th><th>宛先</th><th>FAX番号</th><th>件名</th><th>添付</th><th>状態</th><th>送信者</th></tr>'+
+   (data||[]).map(f=>{
+     const dt=new Date(f.送信日時).toLocaleString('ja-JP',{month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'});
+     const st=f.ステータス==='送信成功'?'background:#e1f5ee;color:#085041':f.ステータス==='送信失敗'?'background:#fcebeb;color:#791f1f':'background:#faeeda;color:#854f0b';
+     const stTxt=f.ステータス==='送信失敗'&&f.エラー内容?`<span title="${String(f.エラー内容).replace(/"/g,'&quot;')}">${f.ステータス} ⚠</span>`:f.ステータス;
+     const att=f.添付パス?`<button class="mini ghost" onclick="dlFax('${f.添付パス.replace(/'/g,"&#39;")}')">${f.添付ファイル名||'開く'}</button>`:'';
+     return `<tr><td>${dt}</td><td>${f.宛先名||''}</td><td>${f.宛先FAX番号}</td><td>${f.件名||''}</td><td>${att}</td><td style="${st}">${stTxt}</td><td>${f.送信者||''}</td></tr>`}).join('');
+}
+async function dlFax(path){
+  const {data,error}=await sb.storage.from('order-fax').createSignedUrl(path,60);
+  if(error){show('fMsg','ng','添付ファイルを開けませんでした：'+error.message);return}
+  window.open(data.signedUrl,'_blank');
+}
+fFilter.addEventListener('input',()=>refreshF());
 pFilter.addEventListener('input',()=>refreshP());
 oFilter.addEventListener('input',()=>refreshO());
 sb.auth.getSession().then(({data})=>{if(data.session)init(data.session.user)});
