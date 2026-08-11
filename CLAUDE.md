@@ -1,0 +1,55 @@
+# CLAUDE.md — NEXTPARTS 商品DB管理
+
+このファイルはClaude Codeがセッション開始時に自動で読み込む前提知識です。
+内容が実態とズレたら随時更新すること（Claudeへの依頼でも可）。
+
+## 事業の前提
+
+- 運営: 株式会社アプレシア（aprecia）
+- 事業: 自動車部品（NEXTPARTS）の販売。主な販路はヤフオク
+- 商品データの流れ: **Supabase（本リポジトリのDB）→ `ne_export`（ネクストエンジン商品CSV形式のビュー）→ ネクストエンジン → ヤフオク出品**
+  - ※NEへの反映方法（CSV手動アップロードかAPI連携か）は要確認
+
+## システム構成
+
+- 本リポジトリは **index.html 1枚の静的Webアプリ**（商品DB入力用）
+- 配信: GitHub Pages https://aprecia.github.io/nextparts-db-admin/ （index.html修正→pushで反映）
+- バックエンド: Supabase（プロジェクトID: `mmdindajwedeaseadrnq`）
+  - 認証: Supabase Auth（社内メンバーをダッシュボードから手動追加）
+  - 全テーブルRLS設定済み。ページ埋め込みのキーはanonキーなので公開OK
+  - **自動処理（バッチ・cron）を作る場合はservice roleキーが必要になるため、静的ページ内ではなくGitHub ActionsかSupabase Edge Functionsで動かすこと**
+
+## データモデル（Supabaseテーブル）
+
+カラム名は日本語が混在。コードから確認できる範囲:
+
+| テーブル | 主なカラム | 役割 |
+|---|---|---|
+| `parts_master` | 部品コード, 部品名, 種別 | 部品マスタ |
+| `car_models` | id, maker, model_name, search_keywords | 車名マスタ（表記ゆらぎ検索対応） |
+| `variations` | Vコード(v+6桁 自動採番), 部品コード, 純正品番, 補助品番, 仕入価格 | 部品×純正品番。部品コード×純正品番でユニーク |
+| `products` | 商品コード(自動組立), Vコード, 車種_id, 参考型式 | バリエーション×車名×型式 |
+| `suppliers` | supplier_code | 仕入先マスタ |
+| `supplier_offers` | supplier_code, 純正品番, 各社品番, 仕入価格, 価格確認日 | 仕入先ごとのオファー。90日/180日超で鮮度警告表示 |
+| `ne_export` | syohin_code, syohin_name, genka_tnk, baika_tnk, category_code_yauc, keyword, tenpo_kihon_category1 | NE出力用ビュー。売価(baika_tnk)は原価からDB側で算出（算出ロジックはDB内、要確認） |
+
+- 純正品番はVの「識別キー」。エンジン・ミッションは品番ではなく「型式＋仕様」（例: 1NZ-FE 2型）を入れる運用
+- 補助品番: メーカー品番・クラッチ品番・旧品番などをスペース区切りで保持（検索対象）
+
+## 進行中プロジェクト: オークファン活用プライシング戦略
+
+ブランチ: `claude/aucfan-pricing-strategy-zovmqd`
+
+- オークファンプロ（ヤフオク落札相場データ）を活用する。**将来はMCPサーバー経由で接続、それまではCSVダウンロードで検証**
+- やりたいこと:
+  1. 当社未販売商品の発掘・登録（落札データのタイトルから純正品番を抽出し variations と突合 → 未登録リスト）
+  2. 全体利益率の調整（一律ではなくカテゴリ/価格帯別の率を推奨、`pricing_rules` テーブル構想）
+  3. 売れ筋ベスト10は個別プライシング（`price_overrides` 構想。ベスト10判定には自社販売実績＝NE受注データが必要）
+  4. 週次/月次の自動価格調整（最初は「自動計算＋人間承認」。最低利益率フロア・変動幅上限・`price_history` 必須）
+- 進め方: Step1 CSV突合検証 → Step2 pricing_rules/price_overrides/price_history＋承認UI → Step3 MCP接続で自動化
+
+## 開発ルール
+
+- UIは日本語。既存のスタイル（タブ構成・カード・navy基調）に合わせる
+- 依存を増やさない（現状はsupabase-js CDNのみ）。1ファイル構成を維持、肥大化したら相談
+- デプロイはpushのみ（GitHub Pages）。ビルド工程なし
