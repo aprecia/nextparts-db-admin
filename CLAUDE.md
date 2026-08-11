@@ -21,17 +21,58 @@
 
 ## データモデル（Supabaseテーブル）
 
-カラム名は日本語が混在。コードから確認できる範囲:
+カラム名は日本語が混在。以下は index.html のクエリ（PostgRESTの埋め込みJOIN・
+外部キーエラー処理・upsertのonConflict指定）から確認した構造。
+※Supabaseへの直接照会はこの環境のegressポリシーで不可のため、DB内部のみで
+完結する定義（ビューのSQL・トリガー・採番ロジック）は「要確認」扱い。
+
+### テーブル一覧と役割
 
 | テーブル | 主なカラム | 役割 |
 |---|---|---|
-| `parts_master` | 部品コード, 部品名, 種別 | 部品マスタ |
-| `car_models` | id, maker, model_name, search_keywords | 車名マスタ（表記ゆらぎ検索対応） |
-| `variations` | Vコード(v+6桁 自動採番), 部品コード, 純正品番, 補助品番, 仕入価格 | 部品×純正品番。部品コード×純正品番でユニーク |
-| `products` | 商品コード(自動組立), Vコード, 車種_id, 参考型式 | バリエーション×車名×型式 |
+| `parts_master` | 部品コード, 部品名, 種別 | 部品マスタ（起点となる分類） |
+| `car_models` | id, maker, model_name, search_keywords | 車名マスタ。search_keywordsで表記ゆらぎ検索（例:「ぷり」→プリウス） |
+| `variations` | Vコード, 部品コード, 純正品番, 補助品番, 仕入価格, created_at | 「部品×純正品番」の単位。**原価を持つのはここ** |
+| `products` | 商品コード, Vコード, 車種_id, 参考型式, created_at | 「バリエーション×車名×型式」＝出品単位 |
 | `suppliers` | supplier_code | 仕入先マスタ |
-| `supplier_offers` | supplier_code, 純正品番, 各社品番, 仕入価格, 価格確認日 | 仕入先ごとのオファー。90日/180日超で鮮度警告表示 |
-| `ne_export` | syohin_code, syohin_name, genka_tnk, baika_tnk, category_code_yauc, keyword, tenpo_kihon_category1 | NE出力用ビュー。売価(baika_tnk)は原価からDB側で算出（算出ロジックはDB内、要確認） |
+| `supplier_offers` | supplier_code, 純正品番, 各社品番, 仕入価格, 価格確認日 | 仕入先ごとの見積価格。90日超/180日超でUIに鮮度警告 |
+| `ne_export` | syohin_code, syohin_name, genka_tnk, baika_tnk, category_code_yauc, keyword, tenpo_kihon_category1 | NE商品CSV形式の出力用ビュー（実テーブルではなくビューと推定） |
+
+### リレーション（つながり）
+
+```mermaid
+erDiagram
+    parts_master ||--o{ variations : "部品コード (FK)"
+    variations ||--o{ products : "Vコード (FK・商品が紐づくVは削除不可)"
+    car_models ||--o{ products : "車種_id → id (FK)"
+    suppliers ||--o{ supplier_offers : "supplier_code (FK)"
+    variations ||..o{ supplier_offers : "純正品番（FKなし・表記一致による緩い紐付け）"
+    products ||--|| ne_export : "商品コード = syohin_code（ビュー）"
+```
+
+- `variations.部品コード` → `parts_master.部品コード`（FK。画面では `parts_master(部品名)` で結合表示）
+- `products.Vコード` → `variations.Vコード`（FK。**商品が紐づくバリエーションは削除不可**＝削除は商品→バリエーションの順）
+- `products.車種_id` → `car_models.id`（FK）
+- `supplier_offers` は `(supplier_code, 純正品番)` の複合キーでupsert（同じ組合せは価格更新扱い）
+- `supplier_offers.純正品番` と `variations.純正品番` は**FKではなく表記一致**での紐付け。だからUIに「Vの識別キーと同じ表記」の注意書きがある。表記が揺れると突合できないので入力時は要注意
+- `ne_export` は products を起点に variations（原価）・parts_master（部品名）・car_models（車名）を
+  結合して商品名・カテゴリ・キーワードを組み立てるビュー（SQL定義は要確認）
+
+### 制約・自動採番（DB側の仕組み）
+
+- `variations`: `(部品コード, 純正品番)` にユニーク制約（重複登録はエラー）
+- `Vコード`: v+6桁で**DB側が自動採番**（アプリはinsertに含めない）
+- `商品コード`: DB側で**自動組立**（アプリは Vコード・車種_id・参考型式 のみinsertし、返り値で商品コードを受け取る）
+- `baika_tnk`（売価）: 原価からDB側で算出。**算出式（利益率）はDB内にあり要確認** → プライシング戦略で変更対象になる箇所
+- `supplier_offers.価格確認日`: 価格更新時に自動更新される想定（要確認）
+
+### データの流れ（登録から出品まで）
+
+1. `parts_master` / `car_models` / `suppliers` はマスタ（事前整備）
+2. ① バリエーション登録: 部品＋純正品番＋仕入価格 → `variations`（Vコード採番）
+3. ③ 仕入価格登録: 仕入先ごとの見積を `supplier_offers` に蓄積（variationsの仕入価格の根拠情報）
+4. ② 商品登録: V＋車名＋型式 → `products`（商品コード組立）→ 即座に `ne_export` ビューでNE出力プレビュー
+5. `ne_export` をネクストエンジンに取り込み → ヤフオク出品
 
 - 純正品番はVの「識別キー」。エンジン・ミッションは品番ではなく「型式＋仕様」（例: 1NZ-FE 2型）を入れる運用
 - 補助品番: メーカー品番・クラッチ品番・旧品番などをスペース区切りで保持（検索対象）
