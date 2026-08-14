@@ -1,32 +1,26 @@
-# NEXTPARTS 商品DB入力アプリ
+# NEXTPARTS 商品DB入力アプリ（廃止）
 
-Supabase（NEXTPARTSプロジェクト）への商品データ入力用Webアプリ。
+**このリポジトリは 2026-08-15 に廃止しました。** 後継は NEXTPARTS 管理画面です。
 
-## メンバーがアクセスするURL（本番）
-https://aprecia.github.io/nextparts-db-admin/
+- 後継: https://nextparts-admin-pi.vercel.app/ （リポジトリ `aprecia/NEXTPARTS-ADMIN` ／ ローカル `~/NEXONE/PORTAL`）
+- 旧URL https://aprecia.github.io/nextparts-db-admin/ は転送ページのみを表示
 
-※GitHub Pagesで配信。更新は index.html を修正して git push するだけ。
+## 廃止の理由
 
-## 使い方（ローカル）
-index.html をブラウザで開くだけでも使えます（要ログイン）。
+本アプリの3機能（バリエーション登録・商品登録・仕入価格）は、いずれも管理画面の
+`バリエーション` / `商品マスタ` / `仕入オファー` に同等以上の形で実装済みで、本アプリ固有の機能はありません。
 
-## 公開する場合（Vercel）
-```
-cd /Users/mizutani/NEXTPARTS-DB-ADMIN
-vercel --prod
-```
-※静的ファイル1枚なのでビルド設定不要。
+加えて、本アプリの登録処理は `variations` テーブルへの素の insert であり、
+管理画面が登録時に行う検証（エンジン型式の重複チェック、純正品番なし時の本体品番・クラッチ判別、
+`f`/`k`/`a` 系の固定仕入先と仕入マスタの突合、手動価格のバリデーション）を経由しません。
+このため本アプリから登録すると、ルールを満たさないレコードが本番DB（ref `mmdindajwedeaseadrnq`）に入り、
+`ne_export` 経由で楽天・Yahoo!ショッピングの出品CSVに乗る恐れがありました。
 
-## 利用ユーザーの追加（社内メンバー）
-Supabaseダッシュボード → Authentication → Users → Add user
-https://supabase.com/dashboard/project/mmdindajwedeaseadrnq/auth/users
-メールアドレスとパスワードを設定して「Auto Confirm User」にチェック。
+FAX送信機能は本アプリで一度試作したのち Revert し（`0e18a81`）、管理画面側で
+`lib/efax.ts` ＋ `/fax`（M365 SMTP・`app_flags.efax_send_enabled` によるドライラン切替）として作り直しています。
 
-## セキュリティ
-- 全テーブルにRLS設定済み（ログインユーザーのみ読み書き可）
-- ページ内のキーはanonキー（公開前提のキー）のため埋込OK
+## 廃止手順の進捗
 
-## 機能
-1. バリエーション登録：部品選択＋純正品番＋仕入価格 → Vコード自動採番（v+6桁）
-2. 商品登録：V検索選択＋車名検索選択（ゆらぎ対応）＋型式 → 商品コード自動組立
-3. 登録直後にNE出力プレビュー（商品名・売価・ヤフオクカテゴリ・キーワード）
+- [x] index.html を管理画面への転送ページに差し替え（旧画面からのDB書き込みを停止）
+- [ ] GitHub Pages を無効化（Settings → Pages → Source: None）※転送の猶予期間の経過後
+- [ ] リポジトリを archive ※Pages無効化の後（archive後は設定が読み取り専用になるため順序厳守）
